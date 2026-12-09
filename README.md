@@ -100,6 +100,21 @@ re-encoded after capture.
 - When **No control bar during full-screen recordings** is on, control the recording with
   the hotkeys or the tray icon.
 
+## Feedback and bug reports
+
+pkcap is in beta, so feedback is very welcome. To report a bug or suggest a feature,
+[open an issue](https://github.com/pecktd/pkcap/issues/new) on GitHub (you need a free
+GitHub account). Please check the [existing issues](https://github.com/pecktd/pkcap/issues)
+first in case it has already been reported.
+
+A bug report is most useful when it includes:
+
+- the pkcap version (shown on the **About** tab) and your Windows version
+- what you did, what you expected, and what happened instead
+- your settings, if they matter (e.g. area or full screen, webcam, rolling recording)
+- any error shown in the status bar, or the console output from `python -m pkcap` if you run
+  from source
+
 ## License
 
 pkcap's source code is released under the MIT License (see `LICENSE`).
