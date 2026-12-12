@@ -1,6 +1,7 @@
 """pkcap main window and controller."""
 
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -593,6 +594,15 @@ class MainWindow(theme.ClassicWindow):
         Path(self.s.output_dir).mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.s.output_dir))
 
+    def _reveal_file(self, path):
+        """Open Explorer on the file's folder with the file selected."""
+        path = os.path.normpath(path)
+        if not os.path.exists(path):
+            self._open_videos()
+            return
+        # explorer.exe parses its own command line, so pass one string with the path quoted.
+        subprocess.Popen(f'explorer /select,"{path}"')
+
     def _pick_area(self):
         self.frame.hide()
         self.hide()
@@ -766,7 +776,7 @@ class MainWindow(theme.ClassicWindow):
         if choice == "Play":
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
         elif choice == "Open folder":
-            self._open_videos()
+            self._reveal_file(path)
 
     def _tick(self):
         state = self.recorder.state
