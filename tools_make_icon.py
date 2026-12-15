@@ -1,33 +1,43 @@
-"""Render the pkcap cap icon to assets/pkcap.ico and assets/pkcap.png."""
+"""Build the pkcap icons from the cap artwork in assets/pkcap_source.png.
 
-import sys
+Writes:
+- assets/pkcap.ico  multi-size Windows icon for the exe (16-256 px)
+- assets/pkcap.png  512 px square, for the README / website
+- pkcap/icon.png    256 px square, loaded at runtime by theme.app_icon()
+"""
+
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice
-from PySide6.QtWidgets import QApplication
+from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkcap import theme  # noqa: E402
+ROOT = Path(__file__).resolve().parent
+SOURCE = ROOT / "assets" / "pkcap_source.png"
+PAD = 0.03  # margin around the cap, as a fraction of the square side
 
 
-def main():
-    app = QApplication(sys.argv)  # noqa: F841
-    out = Path(__file__).resolve().parent / "assets"
-    out.mkdir(exist_ok=True)
-    icon = theme.app_icon()
-    icon.pixmap(256, 256).save(str(out / "pkcap.png"))
-    from io import BytesIO
+def square_art() -> Image.Image:
+    """Crop the artwork to the cap (ignoring faint edge pixels) and centre it on a square."""
+    im = Image.open(SOURCE).convert("RGBA")
+    bbox = im.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
+    cap = im.crop(bbox)
+    side = int(max(cap.size) * (1 + 2 * PAD))
+    sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    sq.paste(cap, ((side - cap.width) // 2, (side - cap.height) // 2))
+    return sq
 
-    from PIL import Image
 
-    images = []
-    for size in (16, 24, 32, 48, 64, 128, 256):
-        buf = QBuffer()
-        buf.open(QIODevice.WriteOnly)
-        icon.pixmap(size, size).save(buf, "PNG")
-        images.append(Image.open(BytesIO(bytes(buf.data()))).convert("RGBA"))
-    images[-1].save(out / "pkcap.ico", sizes=[im.size for im in images], append_images=images[:-1])
-    print("wrote", out / "pkcap.ico")
+def main() -> None:
+    art = square_art()
+    art.resize((512, 512), Image.LANCZOS).save(ROOT / "assets" / "pkcap.png")
+    art.resize((256, 256), Image.LANCZOS).save(ROOT / "pkcap" / "icon.png")
+    sizes = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+    images = [art.resize((s, s), Image.LANCZOS) for s in sizes]
+    images[-1].save(
+        ROOT / "assets" / "pkcap.ico",
+        sizes=[im.size for im in images],
+        append_images=images[:-1],
+    )
+    print("wrote", ROOT / "assets" / "pkcap.ico")
 
 
 if __name__ == "__main__":

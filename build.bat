@@ -5,6 +5,7 @@ cd /d "%~dp0"
 python tools_make_icon.py || exit /b 1
 python -m PyInstaller --noconfirm --clean --windowed --onedir --name pkcap ^
   --icon assets\pkcap.ico ^
+  --add-data "pkcap\icon.png;pkcap" ^
   --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets ^
   --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQml ^
   --exclude-module PySide6.QtPdf --exclude-module PySide6.QtCharts --exclude-module PySide6.QtDataVisualization ^

@@ -1,5 +1,7 @@
 """Classic desktop look: grey 3D chrome, navy gradient title bars, vector icons."""
 
+from pathlib import Path
+
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
@@ -155,8 +157,20 @@ def draw_cap(p: QPainter, show_text=True):
         p.drawText(QRectF(4, 14, 19, 7), Qt.AlignCenter, "PK")
 
 
+_ICON_PNG = Path(__file__).resolve().parent / "icon.png"
+
+
 def app_icon() -> QIcon:
+    """The PK cap artwork (pkcap/icon.png, made by tools_make_icon.py).
+
+    Falls back to the vector cap drawn by draw_cap() if the file is missing.
+    """
     icon = QIcon()
+    src = QPixmap(str(_ICON_PNG))
+    if not src.isNull():
+        for size in (16, 20, 24, 32, 48, 64, 128, 256):
+            icon.addPixmap(src.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        return icon
     for size in (16, 20, 24, 32, 48, 64, 128, 256):
         pm, p = _pix(size)
         draw_cap(p, show_text=size >= 20)
