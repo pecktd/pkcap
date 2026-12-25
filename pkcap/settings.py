@@ -58,7 +58,8 @@ class Settings:
     output_dir: str = field(default_factory=_default_output_dir)
 
     # audio & webcam
-    mic_volume: int = 100
+    mic_volume: int = 100  # used when auto_level is off
+    auto_level: bool = True
     noise_cancellation: bool = True
     separate_tracks: bool = False
     mirror_webcam: bool = False

@@ -15,7 +15,9 @@ Recordings are saved as H.264/AAC `.mp4` files.
 - **Webcam** picture-in-picture. The camera appears as a small window on screen and is
   recorded with it. Drag it to move it; use the mouse wheel or the corner grip to resize it.
   It can be flipped left-right or switched to 720p.
-- **Microphone** with a level control (0-200%) and optional background-noise reduction.
+- **Microphone** with a live level meter and optional background-noise reduction. The voice is
+  brought to a normal listening level (-16 LUFS) when the recording is saved; turn that off to
+  set the level yourself (0-200%).
 - **System sound** (what you hear), mixed with the microphone or kept on a separate track.
 - **Pause / continue, discard, and discard-and-start-over** from a floating control bar,
   the tray icon or global hotkeys.
@@ -76,6 +78,7 @@ build works just as well, because pkcap only uses gdigrab, dshow, libx264 and aa
 |---------------------|----------------------------------------------------------------------|
 | `pkcap/app.py`      | Main window, settings tabs, tray icon, hotkeys, recording control    |
 | `pkcap/recorder.py` | ffmpeg segments, system-audio thread, joining/trimming on stop       |
+| `pkcap/audio.py`    | Mic levelling on save, live mic meter                                |
 | `pkcap/region.py`   | Recording frame, size toolbar, drag-to-select overlay                |
 | `pkcap/webcam.py`   | On-screen webcam window (Qt Multimedia)                              |
 | `pkcap/widgets.py`  | Recording toolbar, countdown, schedule dialog, hotkey field          |
@@ -87,7 +90,7 @@ build works just as well, because pkcap only uses gdigrab, dshow, libx264 and aa
 Each record/resume cycle runs one ffmpeg process: `gdigrab` captures the screen and `dshow`
 captures the microphone, both encoded with x264 `ultrafast` into a Matroska segment. A Python
 thread records system audio through WASAPI loopback (the `soundcard` package) into a WAV
-next to each segment. On stop, each segment is muxed with its system audio, the segments are
+next to each segment. On stop, the mic is measured and levelled, each segment is muxed with its system audio, the segments are
 concatenated, trimmed if rolling recording is on, and remuxed to MP4. The video is never
 re-encoded after capture.
 

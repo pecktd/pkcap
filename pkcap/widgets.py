@@ -1,4 +1,4 @@
-"""Small UI pieces: hotkey field, recording toolbar, countdown, schedule dialog."""
+"""Small UI pieces: hotkey field, level meter, recording toolbar, countdown, schedule dialog."""
 
 from PySide6.QtCore import QDateTime, QPoint, QSize, Qt, QTime, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QPainter
@@ -84,6 +84,42 @@ class HotkeyEdit(QLineEdit):
         self.setText(text)
         self.changed.emit(text)
         self.clearFocus()
+
+
+class LevelMeter(QWidget):
+    """Sunken row of blocks showing the microphone peak, -60 to 0 dBFS."""
+
+    FLOOR = -60.0
+    BLOCKS = 30
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(14)
+        self._db = self.FLOOR
+
+    def set_level(self, db):
+        """Jump up at once, fall back gradually."""
+        db = max(self.FLOOR, min(0.0, max(db, self._db - 3)))
+        if db != self._db:
+            self._db = db
+            self.update()
+
+    def reset(self):
+        self._db = self.FLOOR
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), theme.DARK)
+        theme.draw_bevel(p, self.rect(), raised=False)
+        inner = self.rect().adjusted(3, 3, -3, -3)
+        lit = round((self._db - self.FLOOR) / -self.FLOOR * self.BLOCKS)
+        for i in range(lit):
+            top_db = self.FLOOR * (1 - (i + 1) / self.BLOCKS)
+            color = "#E03020" if top_db > -3 else "#E0C020" if top_db > -10 else "#30B040"
+            x0 = inner.left() + i * inner.width() // self.BLOCKS
+            x1 = inner.left() + (i + 1) * inner.width() // self.BLOCKS
+            p.fillRect(x0, inner.top(), x1 - x0 - 1, inner.height(), QColor(color))
 
 
 class RecordingToolbar(theme.ClassicWindow):

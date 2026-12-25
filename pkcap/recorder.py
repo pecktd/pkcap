@@ -20,6 +20,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRect, Signal
 
+from .audio import LIMITER, NOISE_REDUCTION, level_filter
 from .devices import CREATE_NO_WINDOW, ffmpeg_path
 
 SYS_RATE = 48000
@@ -33,7 +34,8 @@ class RecordingConfig:
     crf: int = 20
     draw_mouse: bool = True
     mic_device: str = ""
-    mic_volume: int = 100
+    mic_volume: int = 100  # ignored when auto_level is on
+    auto_level: bool = True
     noise_cancellation: bool = True
     system_audio: bool = False
     separate_tracks: bool = False
@@ -118,11 +120,14 @@ class Segment:
         if c.mic_device:
             # Keep audio out of any filter_complex shared with video: ffmpeg then
             # drops most of the screen frames.
-            chain = f"volume={max(0, c.mic_volume) / 100:.2f}"
-            if c.noise_cancellation:
-                chain += ",highpass=f=80,afftdn=nf=-25"
-            args += ["-map", "1:a", "-af", chain + ",aresample=48000"]
-            args += ["-c:a", "aac", "-b:a", "160k"]
+            if c.auto_level:  # levelled on save; stay lossless until then
+                args += ["-map", "1:a", "-af", "aresample=48000", "-c:a", "pcm_s16le"]
+            else:
+                chain = f"volume={max(0, c.mic_volume) / 100:.2f}"
+                if c.noise_cancellation:
+                    chain += "," + NOISE_REDUCTION
+                args += ["-map", "1:a", "-af", chain + ",aresample=48000"]
+                args += ["-c:a", "aac", "-b:a", "160k"]
         args += [str(self.video)]
         return args
 
@@ -316,36 +321,52 @@ class Recorder(QObject):
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip()[-800:])
 
-    def _mux_segment(self, seg: Segment) -> Path | None:
-        if not seg.video.exists() or seg.video.stat().st_size < 1024:
-            return None
+    def _mic_filter(self, segments) -> str:
+        """Filters for the mic track on save; the same for every segment. Empty = leave as is."""
+        files = [s.video for s in segments if s.has_mic]
+        if not files or not self.cfg.auto_level:
+            return ""
+        return level_filter(files, self.cfg.noise_cancellation)
+
+    def _mux_segment(self, seg: Segment, mic_filter: str) -> Path:
         has_sys = seg.sys_wav.exists() and seg.sys_wav.stat().st_size > 1024
-        if not has_sys:
+        if not has_sys and not mic_filter:
             return seg.video
         out = seg.video.with_name(seg.video.stem + "_mux.mkv")
-        args = ["-i", str(seg.video), "-i", str(seg.sys_wav), "-map", "0:v", "-c:v", "copy"]
-        if seg.has_mic and not self.cfg.separate_tracks:
-            args += [
-                "-filter_complex",
-                "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[a]",
-                "-map",
-                "[a]",
-            ]
+        args = ["-i", str(seg.video)]
+        if has_sys:
+            args += ["-i", str(seg.sys_wav)]
+        args += ["-map", "0:v", "-c:v", "copy"]
+        mic = f"[0:a]{mic_filter or 'anull'}"
+        if not has_sys:
+            args += ["-filter_complex", f"{mic}[a]", "-map", "[a]"]
+        elif seg.has_mic and not self.cfg.separate_tracks:
+            mix = f"{mic}[m];[m][1:a]amix=inputs=2:duration=first:normalize=0"
+            if mic_filter:
+                mix += "," + LIMITER
+            args += ["-filter_complex", f"{mix}[a]", "-map", "[a]"]
         elif seg.has_mic:
-            args += ["-map", "0:a", "-map", "1:a"]
+            args += ["-filter_complex", f"{mic}[a]", "-map", "[a]", "-map", "1:a"]
         else:
             args += ["-map", "1:a"]
-        args += ["-c:a", "aac", "-b:a", "192k", "-shortest", str(out)]
-        if seg.has_mic and self.cfg.separate_tracks:
+        args += ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", "48000"]
+        if has_sys:
+            args += ["-shortest"]
+        args += [str(out)]
+        if has_sys and seg.has_mic and self.cfg.separate_tracks:
             args[-1:-1] = ["-metadata:s:a:0", "title=Microphone", "-metadata:s:a:1", "title=System"]
         self._run(args)
         return out
 
     def _finalize(self):
         try:
-            parts = [p for p in (self._mux_segment(s) for s in self.segments) if p]
-            if not parts:
+            segments = [
+                s for s in self.segments if s.video.exists() and s.video.stat().st_size >= 1024
+            ]
+            if not segments:
                 raise RuntimeError("Nothing was recorded.")
+            mic_filter = self._mic_filter(segments)
+            parts = [self._mux_segment(s, mic_filter) for s in segments]
             joined = self.workdir / "joined.mkv"
             if len(parts) == 1:
                 joined = parts[0]

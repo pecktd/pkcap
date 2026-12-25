@@ -1,5 +1,6 @@
 """pkcap main window and controller."""
 
+import math
 import os
 import subprocess
 import sys
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, theme
+from .audio import MicMeter
 from .devices import ffmpeg_path, list_dshow_devices, system_audio_available
 from .recorder import Recorder, RecordingConfig
 from .region import AreaPicker, RegionFrame
@@ -43,7 +45,7 @@ from .settings import (
     Settings,
 )
 from .webcam import WebcamWindow, camera_names
-from .widgets import Countdown, HotkeyEdit, RecordingToolbar, ScheduleDialog, fmt_time
+from .widgets import Countdown, HotkeyEdit, LevelMeter, RecordingToolbar, ScheduleDialog, fmt_time
 from .winutil import (
     HotkeyManager,
     exclude_from_capture,
@@ -85,6 +87,7 @@ class MainWindow(theme.ClassicWindow):
         self.schedule_start = None
         self.schedule_stop = 0
         self._auto_stop_at = None
+        self._mic_meter = None
 
         self.frame = RegionFrame(QRect(*self.s.region))
         self.frame.snap = self.s.snap_to_edges
@@ -111,6 +114,8 @@ class MainWindow(theme.ClassicWindow):
 
         self._clock = QTimer(self, interval=250, timeout=self._tick)
         self._clock.start()
+        self._meter_clock = QTimer(self, interval=50, timeout=self._meter_tick)
+        self._meter_clock.start()
 
         self.setFixedWidth(372)
         self._restore_pos()
@@ -165,10 +170,16 @@ class MainWindow(theme.ClassicWindow):
         g.addWidget(icon_label("mic"), 2, 0)
         g.addWidget(self.cb_mic, 2, 1)
         g.addWidget(self.cmb_mic, 2, 2)
+        self.meter = LevelMeter()
+        self.meter.setToolTip(
+            "Live microphone level. Speak normally: green is fine, red is too loud.\n"
+            "If it barely moves, move closer or raise the microphone's level in Windows."
+        )
+        g.addWidget(self.meter, 3, 2)
 
         self.cb_sys = QCheckBox("System audio")
-        g.addWidget(icon_label("speaker"), 3, 0)
-        g.addWidget(self.cb_sys, 3, 1, 1, 2)
+        g.addWidget(icon_label("speaker"), 4, 0)
+        g.addWidget(self.cb_sys, 4, 1, 1, 2)
         for cmb in (self.cmb_webcam, self.cmb_mic, self.cmb_monitor):
             cmb.setMinimumWidth(150)
             cmb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -309,8 +320,15 @@ class MainWindow(theme.ClassicWindow):
         head = QLabel("Sound")
         head.setObjectName("heading")
         v.addWidget(head)
+        self.cb_auto_level = QCheckBox("Set the mic level automatically")
+        self.cb_auto_level.setToolTip(
+            "When a recording is saved, bring the voice to a normal listening level"
+        )
+        self.cb_auto_level.toggled.connect(self._auto_level_toggled)
+        v.addWidget(self.cb_auto_level)
         h = QHBoxLayout()
-        h.addWidget(QLabel("Mic level"))
+        self.lbl_mic_level = QLabel("Mic level")
+        h.addWidget(self.lbl_mic_level)
         self.sl_vol = QSlider(Qt.Horizontal)
         self.sl_vol.setRange(0, 200)
         self.sl_vol.setTickInterval(50)
@@ -346,6 +364,7 @@ class MainWindow(theme.ClassicWindow):
         )
         hint.setObjectName("hint")
         hint.setWordWrap(True)
+        hint.setMinimumHeight(hint.fontMetrics().lineSpacing() * 3 + 4)
         v.addWidget(hint)
         refresh = QPushButton("Refresh devices")
         refresh.clicked.connect(self._load_devices)
@@ -473,6 +492,8 @@ class MainWindow(theme.ClassicWindow):
         self.ed_out.setText(s.output_dir)
         self.sl_vol.setValue(s.mic_volume)
         self._vol_changed(s.mic_volume)
+        self.cb_auto_level.setChecked(s.auto_level)
+        self._auto_level_toggled(s.auto_level)
         self.cb_noise.setChecked(s.noise_cancellation)
         self.cb_tracks.setChecked(s.separate_tracks)
         self.cb_mirror.setChecked(s.mirror_webcam)
@@ -583,6 +604,38 @@ class MainWindow(theme.ClassicWindow):
         self.lbl_vol.setText(f"{v}%")
         self._set("mic_volume", v)
 
+    def _auto_level_toggled(self, on):
+        self._set("auto_level", on)
+        for w in (self.lbl_mic_level, self.sl_vol, self.lbl_vol):
+            w.setEnabled(not on)
+
+    def _stop_meter(self):
+        if self._mic_meter:
+            self._mic_meter.stop()
+            self._mic_meter = None
+        self.meter.reset()
+
+    def _meter_tick(self):
+        """Listen only while the window is up and idle, so the mic is not held open otherwise."""
+        want = self.s.mic_device if self.s.mic_enabled else ""
+        if (
+            want not in self.audio_devices
+            or not self.isVisible()
+            or self.isMinimized()
+            or self._countdown is not None
+            or self.recorder.state != "idle"
+        ):
+            want = ""
+        if (self._mic_meter.device if self._mic_meter else "") != want:
+            self._stop_meter()
+            if want:
+                self._mic_meter = MicMeter(want)
+        if self._mic_meter:
+            gain = 0.0
+            if not self.s.auto_level:
+                gain = 20 * math.log10(max(self.s.mic_volume, 1) / 100)
+            self.meter.set_level(self._mic_meter.take_peak_db() + gain)
+
     def _browse_out(self):
         d = QFileDialog.getExistingDirectory(self, "Save recordings to", self.s.output_dir)
         if d:
@@ -678,6 +731,7 @@ class MainWindow(theme.ClassicWindow):
             draw_mouse=s.record_cursor,
             mic_device=s.mic_device if s.mic_enabled and self.audio_devices else "",
             mic_volume=s.mic_volume,
+            auto_level=s.auto_level,
             noise_cancellation=s.noise_cancellation,
             system_audio=s.system_audio_enabled and self.sys_audio_ok,
             separate_tracks=s.separate_tracks,
@@ -721,6 +775,7 @@ class MainWindow(theme.ClassicWindow):
     def _begin(self):
         self._countdown = None
         self.hide()
+        self._stop_meter()
         self.status.setText("Starting...")
         QApplication.processEvents()
         self.recorder.start(self._config())
@@ -868,6 +923,8 @@ class MainWindow(theme.ClassicWindow):
                 while self.recorder.state == "saving":
                     QApplication.processEvents()
                     time.sleep(0.02)
+        self._meter_clock.stop()
+        self._stop_meter()
         self.s.save()
         self.hotkeys.unregister_all()
         self.frame.close()
